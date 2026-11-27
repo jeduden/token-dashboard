@@ -1,4 +1,4 @@
-import { api, fmt } from '/web/app.js';
+import { api, fmt, state } from '/web/app.js';
 
 export default async function (root) {
   const [tips, fd] = await Promise.all([api('/api/tips'), api('/api/findings?days=7')]);
@@ -71,6 +71,7 @@ function bindGenerate(root, esc) {
       await new Promise(r => setTimeout(r, 2000));
       const st = await api('/api/findings/status');
       if (st.running) continue;
+      state.hold = false;
       if (st.error) { open.disabled = false; panel.innerHTML = `<p class="bad">Could not generate findings: ${esc(st.error)}</p>`; return; }
       return location.reload();
     }
@@ -82,6 +83,7 @@ function bindGenerate(root, esc) {
       panel.innerHTML = '<p class="bad">The <code>claude</code> command was not found, so findings cannot be generated here. Install Claude Code, or set <code>TOKEN_DASHBOARD_CLAUDE</code> to its path.</p>';
       return;
     }
+    state.hold = true;                      // a live refresh would wipe this panel
     panel.innerHTML = `
       <div class="callout">
         <p style="margin:0 0 6px"><b>This sends about ${(pv.bytes / 1024).toFixed(0)} KB of your usage numbers to Claude.</b>
@@ -93,7 +95,7 @@ function bindGenerate(root, esc) {
         <div class="flex" style="margin-top:8px"><button class="primary" id="gen-go">Send and generate</button><button class="ghost" id="gen-cancel">Cancel</button></div>
       </div>`;
     panel.querySelector('#gen-prompts').addEventListener('change', e => consent(e.target.checked));
-    panel.querySelector('#gen-cancel').addEventListener('click', () => { panel.innerHTML = ''; });
+    panel.querySelector('#gen-cancel').addEventListener('click', () => { panel.innerHTML = ''; state.hold = false; });
     panel.querySelector('#gen-go').addEventListener('click', async () => {
       const r = await post({ days: 7, include_prompts: panel.querySelector('#gen-prompts').checked, confirm: true });
       if (!r.ok) { panel.insertAdjacentHTML('beforeend', `<p class="bad">${esc((await r.json()).error || r.status)}</p>`); return; }

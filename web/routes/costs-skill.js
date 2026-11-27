@@ -1,5 +1,5 @@
 // costs-skill.js — per-skill drill-down: #/costs/skill/<name>?range=30d&group=project
-import { fmt } from '/web/app.js';
+import { fmt, trackedFetch } from '/web/app.js';
 import { expiryTh } from '/web/routes/costs-drill-ui.js';
 
 const SEV_COLOR = { high: '#E5484D', warn: '#F5A623', info: '#4A9EFF' };
@@ -131,7 +131,7 @@ export default async function (root, skill) {
     + (since ? '&since=' + encodeURIComponent(since) : '');
   let d;
   try {
-    const r = await fetch(url);
+    const r = await trackedFetch(url);
     const body = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(body.error || ('request failed (' + r.status + ')'));
     d = body;

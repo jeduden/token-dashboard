@@ -1,6 +1,6 @@
 // costs-drill-ui.js — helpers for the per-tool drill-down: chart lifecycle, fetch with error body,
 // loading state, group selector and the time-based charts.
-import { fmt } from '/web/app.js';
+import { fmt, trackedFetch } from '/web/app.js';
 
 const esc = fmt.htmlSafe;
 const AXIS_TXT = '#8B98A6';
@@ -13,7 +13,7 @@ const TOOLTIP = {
 // GET json; unlike app.js api() it keeps the server's error text (HTTP 400 carries {error}).
 export async function fetchJson(url) {
   try {
-    const r = await fetch(url);
+    const r = await trackedFetch(url);
     let data = null;
     try { data = await r.json(); } catch (e) { /* non-json body */ }
     return { ok: r.ok, status: r.status, data };

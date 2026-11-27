@@ -259,6 +259,10 @@ tr[data-skill-drill]:hover, tr[data-skill-drill]:focus-within { background: var(
 /* costs: single-call drill-down links */
 .card table a:focus-visible, .card > a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 
+@keyframes td-pulse { 50% { opacity: 0.45; } }
+.topbar .pill.live { color: var(--accent, #4A9EFF); animation: td-pulse 1.2s ease-in-out infinite; }
+main#app.loading { opacity: 0.55; transition: opacity 0.15s; }
+
 /* compare (what-if) */
 .compare-sel { position: relative; }
 .compare-sel button.pill { cursor: pointer; }

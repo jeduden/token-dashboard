@@ -1,5 +1,5 @@
 // costs-call.js — single tool-call drill-down: #/costs/call/<tool_calls.id>?range=30d
-import { fmt } from '/web/app.js';
+import { fmt, trackedFetch } from '/web/app.js';
 import { EXPIRY_HELP } from '/web/routes/costs-drill-ui.js';
 
 const SEV_COLOR = { high: '#E5484D', warn: '#F5A623', info: '#4A9EFF' };
@@ -161,7 +161,7 @@ export default async function (root, idArg) {
   root.innerHTML = `<div class="card">${back}<p class="muted" role="status">Loading call ${esc(id)}…</p></div>`;
   let d;
   try {
-    const r = await fetch('/api/tool-costs/call?id=' + encodeURIComponent(id));
+    const r = await trackedFetch('/api/tool-costs/call?id=' + encodeURIComponent(id));
     const body = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(body.error || ('request failed (' + r.status + ')'));
     d = body;

@@ -24,13 +24,33 @@ export const fmt = {
   ts: t => (t || '').slice(0, 16).replace('T', ' '),
 };
 
+// Every GET a page makes while it renders is remembered with a fingerprint of its answer. A live refresh
+// asks the same URLs again and redraws only if an answer differs (see checkAndRefresh). Keys that change on
+// every call without the data changing (time windows, ages) are left out of the fingerprint.
+const VOLATILE = new Set(['since', 'until', 'now', 'age_days', 'generated_at', 'ts']);
+const fingerprint = text => {
+  try { return JSON.stringify(JSON.parse(text, (k, v) => VOLATILE.has(k) ? undefined : v)); } catch { return text; }
+};
+let seen = new Map(), primed = null, recording = false;
+
+// fetch() for pages: same Response bits (ok, status, json, text), plus the bookkeeping above.
+export async function trackedFetch(url, opts) {
+  const get = !opts || !opts.method || opts.method === 'GET';
+  let ok = true, status = 200, text;
+  if (get && primed && primed.has(url)) { text = primed.get(url); primed.delete(url); }
+  else { const r = await fetch(url, opts); ok = r.ok; status = r.status;
+    text = typeof r.text === 'function' ? await r.text() : await r.json().then(JSON.stringify, () => ''); }
+  if (get && ok && recording) seen.set(url, fingerprint(text));
+  return { ok, status, text: async () => text, json: async () => JSON.parse(text) };
+}
+
 export async function api(path, opts) {
-  const r = await fetch(path, opts);
+  const r = await trackedFetch(path, opts);
   if (!r.ok) throw new Error(`${path} → ${r.status}`);
   return r.json();
 }
 
-export const state = { plan: 'api', pricing: null };
+export const state = { plan: 'api', pricing: null, hold: false };
 
 const ROUTES = {
   '/overview': () => import('/web/routes/overview.js'),
@@ -58,6 +78,7 @@ function buildTopbar() {
       ${Object.keys(ROUTES).map(p => `<a href="#${p}" data-route="${p}">${p.slice(1)}</a>`).join('')}
     </nav>
     <div class="spacer"></div>
+    <span class="pill live" id="live-pill" hidden></span>
     <span id="compare-slot"></span>
     <span class="pill" id="plan-pill">api</span>
     <span class="pill muted" title="Cmd/Ctrl+B blurs sensitive text">⌘B blur</span>
@@ -70,7 +91,7 @@ function setActiveTab(routeKey) {
   $$('header.topbar nav a').forEach(a => a.classList.toggle('active', a.dataset.route === routeKey));
 }
 
-async function render() {
+async function render(soft = false) {
   const hash = location.hash.replace(/^#/, '') || '/overview';
   const path = hash.split('?')[0];
   let key = path;
@@ -79,13 +100,71 @@ async function render() {
   setActiveTab(key);
   const loader = ROUTES[key] || ROUTES['/overview'];
   const mod = await loader();
-  $('#app').innerHTML = '';
+  // The old page stays up, dimmed, until the route has its data and swaps in its own markup: no blank screen.
+  const app = $('#app'), y = window.scrollY;
+  if (!soft) app.classList.add('loading');
+  globalThis.__tdSoft = soft;
+  seen = new Map();
+  recording = true;
   try {
-    await mod.default($('#app'));
+    await mod.default(app);
   } catch (e) {
     $('#app').innerHTML = `<div class="card"><h2>Error</h2><pre>${fmt.htmlSafe(String(e.stack || e))}</pre></div>`;
+  } finally {
+    globalThis.__tdSoft = false;
+    recording = false;
+    app.classList.remove('loading');
+    if (soft) window.scrollTo(0, y);
   }
 }
+
+// Live refresh when a scan finds new messages. Scans can fire every half minute while agents work, so a refresh
+// waits for a quiet moment: not while the tab is hidden, not within IDLE_MS of your last click or key (it would
+// collapse the row you are reading), not while a page holds it (state.hold), and never two at once.
+const IDLE_MS = 15000, REFRESH_MS = 3000;
+let lastInput = Date.now(), refreshTimer = null, refreshing = false;
+['click', 'keydown', 'wheel'].forEach(ev => window.addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true }));
+
+export function refreshSoon() {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(async () => {
+    const wait = IDLE_MS - (Date.now() - lastInput);
+    if (document.hidden || state.hold || refreshing || wait > 0) return refreshSoon.later(Math.max(wait, REFRESH_MS));
+    refreshing = true;
+    try { await checkAndRefresh(); } finally { refreshing = false; }
+  }, REFRESH_MS);
+}
+
+function setLive(text, ms = 0) {
+  const el = $('#live-pill');
+  if (!el) return;
+  el.textContent = text;
+  el.hidden = !text;
+  clearTimeout(setLive.t);
+  if (text && ms) setLive.t = setTimeout(() => setLive(''), ms);
+}
+
+// Ask again for what the page showed; redraw only when an answer changed. The status pill says what is happening.
+export async function checkAndRefresh() {
+  const urls = [...seen.keys()], hash = location.hash;
+  if (!urls.length) return;
+  setLive('checking…');
+  try {
+    const texts = await Promise.all(urls.map(u => fetch(u).then(r => r.ok ? r.text() : null).catch(() => null)));
+    if (texts.some(t => t == null) || location.hash !== hash) return;       // a failing call or a navigation: leave it
+    if (!urls.some((u, i) => fingerprint(texts[i]) !== seen.get(u))) return;  // nothing changed: no redraw
+    primed = new Map(urls.map((u, i) => [u, texts[i]]));
+    setLive('updating…');
+    await render(true);
+    setLive('updated ' + new Date().toTimeString().slice(0, 8), 6000);
+    return;
+  } finally {
+    primed = null;
+    if ($('#live-pill') && $('#live-pill').textContent.endsWith('…')) setLive('');
+  }
+}
+refreshSoon.later = ms => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshSoon, ms); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshSoon(); });
 
 async function firstRun() {
   if (localStorage.getItem('td.plan-set')) return;
@@ -156,9 +235,9 @@ async function boot() {
     es.onmessage = ev => {
       try {
         const evt = JSON.parse(ev.data);
-        if (evt.type === 'scan') render();
+        if (evt.type === 'scan') refreshSoon();
         if (evt.type === 'scan_progress') showScanProgress(evt);
-        if (evt.type === 'scan_progress' && !evt.running) render();
+        if (evt.type === 'scan_progress' && !evt.running) refreshSoon();
       } catch {}
     };
   } catch {}

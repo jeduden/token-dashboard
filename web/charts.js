@@ -32,6 +32,9 @@ const TOOLTIP = {
 
 function mount(el) {
   const c = echarts.init(el, null, { renderer: 'svg' });
+  // A live refresh (app.js sets __tdSoft) redraws the same data: no entrance animation.
+  const set = c.setOption.bind(c);
+  c.setOption = (o, ...rest) => set(globalThis.__tdSoft ? { ...o, animation: false } : o, ...rest);
   window.addEventListener('resize', () => c.resize());
   return c;
 }
